@@ -1,4 +1,5 @@
-import { useState, useCallback, useRef } from "react";
+import { useState, useCallback, useRef, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import confetti from "canvas-confetti";
 import { Heart, Stars, Sparkles, Camera, ChevronDown } from "lucide-react";
@@ -169,10 +170,12 @@ function fireConfetti() {
 
 // ─── Runaway "No" Button ───
 function RunawayButton() {
-  const [position, setPosition] = useState({ x: 0, y: 0 });
-  const [hasEscaped, setHasEscaped] = useState(false);
+  const [escaped, setEscaped] = useState(false);
   const [escapeCount, setEscapeCount] = useState(0);
+  const [pos, setPos] = useState({ left: 0, top: 0 });
+  const placeholderRef = useRef(null);
   const buttonRef = useRef(null);
+  const escaping = useRef(false);
 
   const messages = [
     "No",
@@ -185,65 +188,101 @@ function RunawayButton() {
     "💨",
     "¡Ríndase!",
     "Diga que sí 🥺",
+    "¡Imposible! 🏃‍♀️",
+    "¡Jamás!",
+    "💃",
+    "¡Siga intentando!",
+    "🫣",
   ];
 
-  const escape = useCallback(() => {
-    if (!buttonRef.current) return;
-    const btn = buttonRef.current.getBoundingClientRect();
+  const escape = useCallback((e) => {
+    if (e) { e.preventDefault(); e.stopPropagation(); }
+    if (escaping.current) return;
+    escaping.current = true;
+
+    // On first escape, grab position from the inline placeholder
+    const source = escaped ? buttonRef.current : placeholderRef.current;
+    if (!source) { escaping.current = false; return; }
+
+    const rect = source.getBoundingClientRect();
     const pad = 20;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
+    const bw = Math.max(rect.width, 120);
+    const bh = Math.max(rect.height, 48);
 
-    // Pick a random spot that keeps the button fully on screen
-    const minX = pad;
-    const maxX = vw - btn.width - pad;
-    const minY = pad;
-    const maxY = vh - btn.height - pad;
+    const curCX = rect.left + rect.width / 2;
+    const curCY = rect.top + rect.height / 2;
 
-    // Target position in viewport coordinates
-    let targetX = minX + Math.random() * (maxX - minX);
-    let targetY = minY + Math.random() * (maxY - minY);
-
-    // Ensure it moves at least 150px away from its current spot
-    const currentCX = btn.left + btn.width / 2;
-    const currentCY = btn.top + btn.height / 2;
-    const targetCX = targetX + btn.width / 2;
-    const targetCY = targetY + btn.height / 2;
-    const dist = Math.hypot(targetCX - currentCX, targetCY - currentCY);
-    if (dist < 150) {
-      targetX = targetX > vw / 2 ? minX : maxX;
-      targetY = targetY > vh / 2 ? minY : maxY;
+    // Pick the farthest of 30 random viewport positions
+    let bestX = pad, bestY = pad, bestDist = 0;
+    for (let i = 0; i < 30; i++) {
+      const tx = pad + Math.random() * (vw - bw - pad * 2);
+      const ty = pad + Math.random() * (vh - bh - pad * 2);
+      const d = Math.hypot(tx + bw / 2 - curCX, ty + bh / 2 - curCY);
+      if (d > bestDist) { bestDist = d; bestX = tx; bestY = ty; }
     }
 
-    // Convert viewport target to offset from original position
-    const originX = btn.left - (position.x || 0);
-    const originY = btn.top - (position.y || 0);
-
-    setPosition({ x: targetX - originX, y: targetY - originY });
-    setHasEscaped(true);
+    setPos({ left: bestX, top: bestY });
+    setEscaped(true);
     setEscapeCount((c) => c + 1);
-  }, [position]);
+    setTimeout(() => { escaping.current = false; }, 350);
+  }, [escaped]);
 
-  return (
-    <motion.button
-      ref={buttonRef}
-      animate={{
-        x: position.x,
-        y: position.y,
-        scale: hasEscaped ? [1, 0.8, 1] : 1,
-      }}
-      transition={{ type: "spring", stiffness: 300, damping: 20 }}
+  // Inline placeholder — visible only before first escape
+  const placeholder = !escaped ? (
+    <button
+      ref={placeholderRef}
       onMouseEnter={escape}
       onTouchStart={escape}
-      onClick={escape}
-      className="relative px-8 py-3 bg-white/20 backdrop-blur-sm text-rose-300
+      onPointerDown={escape}
+      onClick={(e) => { e.preventDefault(); e.stopPropagation(); escape(e); }}
+      style={{ touchAction: "none" }}
+      className="px-8 py-3 bg-white/20 backdrop-blur-sm text-rose-300
                  font-semibold rounded-2xl border border-rose-200/30
                  hover:bg-white/30 transition-colors duration-300
                  cursor-pointer select-none text-base sm:text-lg"
-      whileHover={{ scale: 1.05 }}
     >
-      {messages[Math.min(escapeCount, messages.length - 1)]}
-    </motion.button>
+      No
+    </button>
+  ) : (
+    <span style={{ width: 0, height: 0 }} />
+  );
+
+  // Fixed button rendered via portal — lives outside the card, never clipped
+  const floatingButton = escaped
+    ? createPortal(
+        <button
+          ref={buttonRef}
+          onMouseEnter={escape}
+          onTouchStart={escape}
+          onPointerDown={escape}
+          onClick={(e) => { e.preventDefault(); e.stopPropagation(); escape(e); }}
+          onFocus={escape}
+          style={{
+            position: "fixed",
+            left: pos.left,
+            top: pos.top,
+            zIndex: 9999,
+            touchAction: "none",
+            transition: "left 0.4s cubic-bezier(0.34, 1.56, 0.64, 1), top 0.4s cubic-bezier(0.34, 1.56, 0.64, 1)",
+          }}
+          className="px-8 py-3 bg-white/80 backdrop-blur-md text-rose-500
+                     font-semibold rounded-2xl border border-rose-300/50
+                     shadow-lg shadow-rose-300/30
+                     cursor-pointer select-none text-base sm:text-lg"
+        >
+          {messages[escapeCount % messages.length]}
+        </button>,
+        document.body
+      )
+    : null;
+
+  return (
+    <>
+      {placeholder}
+      {floatingButton}
+    </>
   );
 }
 
